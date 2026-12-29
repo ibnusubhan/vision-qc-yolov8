@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Operator Scan — Vision QC</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .container { max-width: 1200px; margin: auto; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid #334155; padding-bottom: 10px; }
+    .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+    .card { background: #1e293b; border-radius: 10px; padding: 16px; border: 1px solid #334155; }
+    .video-wrap { position: relative; width: 100%; border-radius: 8px; overflow: hidden; background: #000; }
+    video { width: 100%; display: block; border-radius: 8px; transform-origin: center center; transition: transform 0.1s ease-out; }
+    .roi-box {
+      position: absolute;
+      left: 5%; top: 5%; width: 90%; height: 90%;
+      border: 3px solid #64748b;
+      box-sizing: border-box;
+      pointer-events: none;
+    }
+    select { width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 13px; margin-bottom: 10px; }
+    .status-banner { text-align: center; font-size: 32px; font-weight: 800; padding: 18px; border-radius: 10px; margin-bottom: 14px; background: #334155; }
+    .status-OK { background: #16a34a; }
+    .status-NG { background: #dc2626; }
+    .status-SCANNING { background: #d97706; }
+    .status-HAND { background: #7c3aed; font-size: 22px; }
+    .status-IDLE { background: #334155; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; margin-bottom: 14px; }
+    .kpi { background: #0f172a; padding: 10px; border-radius: 8px; }
+    .kpi strong { font-size: 26px; display: block; }
+    .btn { padding: 8px 14px; border: none; border-radius: 6px; color: #fff; font-weight: bold; cursor: pointer; text-decoration: none; font-size: 13px; display: inline-block; }
+    .btn-sound { background: #0d9488; width: 100%; padding: 12px; margin-bottom: 8px; font-size: 14px; }
+    .btn-bg { background: #7c3aed; width: 100%; padding: 12px; margin-bottom: 8px; font-size: 14px; }
+    .btn-cam { background: #2563eb; width: 100%; padding: 10px; margin-bottom: 10px; font-size: 13px; }
+    .btn-logout { background: #475569; }
+    .btn-admin { background: #2563eb; margin-right: 8px; }
+    .zoom-box { background: #0f172a; padding: 10px; border-radius: 6px; margin-bottom: 10px; border: 1px solid #334155; }
+    .meter-wrap { background: #0f172a; padding: 8px 10px; border-radius: 6px; font-size: 12px; color: #94a3b8; margin-top: 8px; text-align: center; }
+
+    @media (max-width: 900px) {
+      body { padding: 12px; }
+      .header { flex-direction: column; align-items: flex-start; gap: 10px; }
+      .grid { grid-template-columns: 1fr; }
+      .status-banner { font-size: 24px; padding: 14px; }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div>
+      <h2 style="margin:0;">Operator Auto-Scan (AI Filter)</h2>
+      <small style="color:#94a3b8;">Login: <strong>{{ username }}</strong> | Jeda: <strong>{{ cfg.auto_delay_sec }} detik</strong> | Min. OK: <strong>{{ cfg.min_accuracy|int }}%</strong></small>
+    </div>
+    <div>
+      {% if role == 'admin' %}<a href="/admin" class="btn btn-admin">Panel Admin</a>{% endif %}
+      <a href="/logout" class="btn btn-logout">Logout</a>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="video-wrap">
+        <video id="opVideo" autoplay playsinline></video>
+        <div id="roiBox" class="roi-box"></div>
+      </div>
+      <canvas id="opCanvas" style="display:none;"></canvas>
+      <canvas id="diffCanvas" width="160" height="90" style="display:none;"></canvas>
+    </div>
+    <div class="card">
+      <div id="statusBanner" class="status-banner status-IDLE">STANDBY</div>
+      <div class="kpi-grid">
+        <div class="kpi"><small>TOTAL</small><strong id="kpiTotal">0</strong></div>
+        <div class="kpi"><small>OK</small><strong id="kpiOk" style="color:#4ade80;">0</strong></div>
+        <div class="kpi"><small>NG</small><strong id="kpiNg" style="color:#f87171;">0</strong></div>
+      </div>
+
+      <small style="color:#94a3b8; display:block; margin-bottom:4px;">Pilih Master Barang:</small>
+      <select id="masterSelect">
+        <option value="">-- Bandingkan Semua Master OK --</option>
+        {% for m in masters %}
+        <option value="{{ m.id }}">{{ m.kode_barang }} — {{ m.nama_barang }}</option>
+        {% endfor %}
+      </select>
+
+      <button id="bgBtn" class="btn btn-bg" onclick="setBackground()">Set Background Kosong (Wajib 1x)</button>
+      <button id="soundBtn" class="btn btn-sound" onclick="enableSound()">Aktifkan Suara AI OK / NG</button>
+
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-cam" onclick="startCam('environment')">Kamera Belakang</button>
+        <button class="btn btn-cam" style="background:#475569;" onclick="startCam('user')">Kamera Depan</button>
+      </div>
+
+      <!-- Kontrol Zoom Kamera -->
+      <div class="zoom-box">
+        <div style="display:flex; justify-content:space-between; font-size:12px; color:#cbd5e1; margin-bottom:6px;">
+          <span>Zoom Kamera</span>
+          <strong id="zoomLabel">1.0x</strong>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button type="button" class="btn" style="background:#334155; padding:4px 12px;" onclick="adjustZoom(-0.1)">-</button>
+          <input id="zoomSlider" type="range" min="1" max="3" step="0.1" value="1" oninput="setZoom(this.value)" style="flex:1;">
+          <button type="button" class="btn" style="background:#334155; padding:4px 12px;" onclick="adjustZoom(0.1)">+</button>
+        </div>
+      </div>
+
+      <div class="meter-wrap">
+        <div id="scanInfo">Kosongkan area kotak lalu tekan <strong>Set Background Kosong</strong></div>
+        <div id="diffInfo" style="margin-top:4px; color:#64748b;">BG: - | Gerak: -</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<audio id="audioOK" src="/static/ok.mp3" preload="auto"></audio>
+<audio id="audioNG" src="/static/ng.mp3" preload="auto"></audio>
+
+<script>
+  const DELAY_SEC = Number("{{ cfg.auto_delay_sec }}");
+  const PRESENCE_THRESHOLD = 18;
+  const MOTION_THRESHOLD = 8;
+
+  let soundEnabled = false;
+  let currentStream = null;
+  let currentZoom = 1.0;
+  let bgFrame = null;
+  let prevFrame = null;
+  let objectPresent = false;
+  let stableSince = null;
+  let alreadyScanned = false;
+  let isScanning = false;
+
+  function setZoom(val) {
+    currentZoom = Math.max(1.0, Math.min(3.0, parseFloat(val)));
+    document.getElementById('zoomSlider').value = currentZoom.toFixed(1);
+    document.getElementById('zoomLabel').textContent = currentZoom.toFixed(1) + 'x';
+    document.getElementById('opVideo').style.transform = `scale(${currentZoom})`;
+    // Reset background agar tidak salah deteksi setelah level zoom diubah
+    bgFrame = null;
+    prevFrame = null;
+    alreadyScanned = false;
+    stableSince = null;
+    const btn = document.getElementById('bgBtn');
+    btn.textContent = 'Set Background Kosong (Wajib 1x)';
+    btn.style.background = '#7c3aed';
+    document.getElementById('scanInfo').textContent = 'Zoom berubah. Klik ulang Set Background Kosong.';
+  }
+
+  function adjustZoom(delta) {
+    setZoom((currentZoom + delta).toFixed(1));
+  }
+
+  function enableSound() {
+    soundEnabled = true;
+    const ok = document.getElementById('audioOK');
+    const ng = document.getElementById('audioNG');
+    ok.volume = 1.0;
+    ng.volume = 1.0;
+    ok.play().then(() => { ok.pause(); ok.currentTime = 0; }).catch(() => {});
+    ng.play().then(() => { ng.pause(); ng.currentTime = 0; }).catch(() => {});
+
+    const btn = document.getElementById('soundBtn');
+    btn.textContent = 'Suara AI OK / NG: AKTIF';
+    btn.style.background = '#16a34a';
+  }
+
+  function speak(status) {
+    if (!soundEnabled) return;
+    const audio = document.getElementById(status === 'OK' ? 'audioOK' : 'audioNG');
+    audio.currentTime = 0;
+    audio.play().catch(e => console.log('Audio error:', e));
+  }
+
+  async function startCam(facingMode) {
+    if (currentStream) {
+      currentStream.getTracks().forEach(t => t.stop());
+    }
+    try {
+      currentStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facingMode }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      document.getElementById('opVideo').srcObject = currentStream;
+    } catch (err) {
+      alert('Gagal membuka kamera: ' + err.message);
+    }
+  }
+
+  function getROIGrayscale() {
+    const video = document.getElementById('opVideo');
+    if (!video.videoWidth) return null;
+    const c = document.getElementById('diffCanvas');
+    const ctx = c.getContext('2d');
+
+    const sw = video.videoWidth / currentZoom;
+    const sh = video.videoHeight / currentZoom;
+    const sx = (video.videoWidth - sw) / 2;
+    const sy = (video.videoHeight - sh) / 2;
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, c.width, c.height);
+
+    // Sinkron dengan ROI 90% di database (x1=64, y1=36, x2=1216, y2=684)
+    const x = Math.floor(c.width * 0.05);
+    const y = Math.floor(c.height * 0.05);
+    const w = Math.floor(c.width * 0.90);
+    const h = Math.floor(c.height * 0.90);
+    const data = ctx.getImageData(x, y, w, h).data;
+
+    const gray = new Uint8Array(w * h);
+    for (let i = 0, j = 0; i < data.length; i += 4, j++) {
+      gray[j] = (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+    }
+    return gray;
+  }
+
+  function calcDiff(a, b) {
+    if (!a || !b || a.length !== b.length) return 0;
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) {
+      sum += Math.abs(a[i] - b[i]);
+    }
+    return sum / a.length;
+  }
+
+  function setBackground() {
+    const frame = getROIGrayscale();
+    if (!frame) return alert('Kamera belum siap!');
+    bgFrame = frame;
+    prevFrame = frame;
+    alreadyScanned = false;
+    stableSince = null;
+    const btn = document.getElementById('bgBtn');
+    btn.textContent = 'Background Kosong: TERSIMPAN (Klik untuk Ulang)';
+    btn.style.background = '#16a34a';
+    document.getElementById('scanInfo').textContent = 'Siap! Letakkan barang lalu jauhkan tangan.';
+  }
+
+  async function refreshKPI() {
+    try {
+      const res = await fetch('/api/status');
+      const d = await res.json();
+      document.getElementById('kpiTotal').textContent = d.kpi.total;
+      document.getElementById('kpiOk').textContent = d.kpi.ok;
+      document.getElementById('kpiNg').textContent = d.kpi.ng;
+    } catch (e) {}
+  }
+
+  async function doScan() {
+    const video = document.getElementById('opVideo');
+    if (!video.videoWidth || isScanning) return;
+    isScanning = true;
+
+    const canvas = document.getElementById('opCanvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+
+    const sw = video.videoWidth / currentZoom;
+    const sh = video.videoHeight / currentZoom;
+    const sx = (video.videoWidth - sw) / 2;
+    const sy = (video.videoHeight - sh) / 2;
+    canvas.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+
+    canvas.toBlob(async (blob) => {
+      try {
+        const fd = new FormData();
+        fd.append('image', blob, 'scan.jpg');
+        fd.append('master_id', document.getElementById('masterSelect').value);
+
+        const res = await fetch('/api/scan/frame', { method: 'POST', body: fd });
+        const d = await res.json();
+        const banner = document.getElementById('statusBanner');
+        const roi = document.getElementById('roiBox');
+
+        if (d.skipped) {
+          banner.textContent = d.message || 'TANGAN TERDETEKSI';
+          banner.className = 'status-banner status-HAND';
+          roi.style.borderColor = '#a855f7';
+          document.getElementById('scanInfo').textContent = 'Jauhkan tangan dari area kotak ROI...';
+          alreadyScanned = false;
+          stableSince = Date.now();
+        } else if (d.success) {
+          if (d.status === 'OK') {
+            banner.textContent = `OK (${d.score}%)`;
+            banner.className = 'status-banner status-OK';
+            roi.style.borderColor = '#4ade80';
+            speak('OK');
+          } else {
+            banner.textContent = `NG (${d.score}%)`;
+            banner.className = 'status-banner status-NG';
+            roi.style.borderColor = '#f87171';
+            speak('NG');
+          }
+          document.getElementById('scanInfo').textContent = 'Selesai! Angkat barang untuk scan berikutnya.';
+          refreshKPI();
+        }
+      } catch (e) {}
+      isScanning = false;
+    }, 'image/jpeg', 0.9);
+  }
+
+  setInterval(() => {
+    if (!bgFrame || isScanning) return;
+    const curr = getROIGrayscale();
+    if (!curr) return;
+
+    const bgDiff = calcDiff(bgFrame, curr);
+    const motionDiff = prevFrame ? calcDiff(prevFrame, curr) : 0;
+    prevFrame = curr;
+
+    document.getElementById('diffInfo').textContent = `BG: ${bgDiff.toFixed(1)} | Gerak: ${motionDiff.toFixed(1)}`;
+
+    const banner = document.getElementById('statusBanner');
+    const roi = document.getElementById('roiBox');
+
+    if (bgDiff < PRESENCE_THRESHOLD) {
+      objectPresent = false;
+      alreadyScanned = false;
+      stableSince = null;
+      banner.textContent = 'MENUNGGU BARANG';
+      banner.className = 'status-banner status-IDLE';
+      roi.style.borderColor = '#64748b';
+      document.getElementById('scanInfo').textContent = 'Area kosong. Tidak ada barang terdeteksi.';
+    } else if (motionDiff > MOTION_THRESHOLD && !alreadyScanned) {
+      objectPresent = true;
+      stableSince = Date.now();
+      banner.textContent = 'MENUNGGU STABIL';
+      banner.className = 'status-banner status-HAND';
+      roi.style.borderColor = '#a855f7';
+      document.getElementById('scanInfo').textContent = 'Terdeteksi gerakan / tangan. Jauhkan tangan...';
+    } else {
+      if (!objectPresent || stableSince === null) {
+        objectPresent = true;
+        stableSince = Date.now();
+      }
+
+      if (!alreadyScanned) {
+        const elapsed = (Date.now() - stableSince) / 1000;
+        const remain = Math.max(0, DELAY_SEC - elapsed);
+        roi.style.borderColor = '#facc15';
+        banner.textContent = `${remain.toFixed(1)}s`;
+        banner.className = 'status-banner status-SCANNING';
+        document.getElementById('scanInfo').textContent = 'Barang stabil! Bersiap scan...';
+
+        if (elapsed >= DELAY_SEC) {
+          alreadyScanned = true;
+          doScan();
+        }
+      }
+    }
+  }, 250);
+
+  startCam('environment');
+  refreshKPI();
+</script>
+</body>
+</html>

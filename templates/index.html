@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Vision Inspection Dashboard (Simulasi)</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; padding-bottom: 12px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+    .card { background: #1e293b; border-radius: 10px; padding: 16px; border: 1px solid #334155; }
+    .canvas-wrap { position: relative; display: inline-block; width: 100%; background: #020617; border-radius: 8px; overflow: hidden; }
+    canvas { width: 100%; height: auto; display: block; cursor: crosshair; }
+    .status-banner { text-align: center; font-size: 42px; font-weight: 800; padding: 18px; border-radius: 10px; margin-bottom: 16px; background: #334155; letter-spacing: 2px; }
+    .status-OK { background: #16a34a; color: #ffffff; }
+    .status-NG { background: #dc2626; color: #ffffff; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; text-align: center; }
+    .kpi { background: #0f172a; padding: 12px; border-radius: 8px; }
+    .kpi span { display: block; font-size: 12px; color: #94a3b8; }
+    .kpi strong { font-size: 26px; }
+    button { width: 100%; padding: 14px; font-size: 16px; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; margin-bottom: 10px; }
+    .btn-inspect { background: #2563eb; color: white; font-size: 18px; }
+    .btn-inspect:hover { background: #1d4ed8; }
+    .btn-golden { background: #475569; color: white; }
+    .btn-save { background: #0d9488; color: white; }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; font-size: 14px; }
+    input[type="number"] { width: 70px; padding: 6px; border-radius: 4px; border: 1px solid #475569; background: #0f172a; color: white; }
+    .history-list { max-height: 260px; overflow-y: auto; font-size: 13px; }
+    .hist-item { display: flex; justify-content: space-between; padding: 8px; border-bottom: 1px solid #334155; }
+    .badge-ok { color: #4ade80; font-weight: bold; }
+    .badge-ng { color: #f87171; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <h2>Vision Quality Inspection — Mode Simulasi</h2>
+  <div>Shortcut: Tekan <strong>[SPACEBAR]</strong> untuk Cek Barang</div>
+</div>
+
+<div class="grid">
+  <!-- Panel Kiri: Tampilan Gambar & Kalibrasi Area Kotak -->
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+      <strong id="view-title">Tampilan Kamera &amp; Area Inspeksi (Tarik mouse untuk ubah kotak ROI)</strong>
+      <span id="score-text" style="color:#38bdf8; font-weight:bold;"></span>
+    </div>
+    <div class="canvas-wrap">
+      <canvas
+        id="visionCanvas"
+        width="1280"
+        height="720"
+        data-roi='{{ config.roi | tojson }}'
+        data-has-golden="{{ 'true' if has_golden else 'false' }}">
+      </canvas>
+    </div>
+    <div class="controls">
+      <label for="thresholdInput">Batas Akurasi OK (%):</label>
+      <input type="number" id="thresholdInput" value="{{ (config.threshold * 100)|int }}" min="50" max="99">
+      <button class="btn-save" style="width:auto; padding:8px 16px; margin:0;" onclick="saveRoiConfig()">Simpan Area Kotak (ROI)</button>
+      <button class="btn-golden" style="width:auto; padding:8px 16px; margin:0;" onclick="captureGolden()">Set Standar OK (Golden Sample)</button>
+    </div>
+  </div>
+
+  <!-- Panel Kanan: Status OK/NG, Counter, & Riwayat -->
+  <div class="card">
+    <div id="statusBanner" class="status-banner">READY</div>
+
+    <div class="kpi-grid">
+      <div class="kpi"><span>TOTAL CEK</span><strong id="kpiTotal">{{ stats.total }}</strong></div>
+      <div class="kpi"><span>OK</span><strong id="kpiOk" style="color:#4ade80;">{{ stats.ok }}</strong></div>
+      <div class="kpi"><span>NG</span><strong id="kpiNg" style="color:#f87171;">{{ stats.ng }}</strong></div>
+    </div>
+
+    <button class="btn-inspect" onclick="runInspection()">CEK BARANG (CAPTURE)</button>
+
+    <h4 style="margin: 14px 0 8px;">Riwayat Inspeksi Terakhir</h4>
+    <div class="history-list" id="historyList"></div>
+  </div>
+</div>
+
+<script>
+  const canvas = document.getElementById('visionCanvas');
+  const ctx = canvas.getContext('2d');
+  const currentImg = new Image();
+
+  // Baca data awal dari atribut HTML (bebas error Jinja2 di VS Code)
+  let roi = JSON.parse(canvas.dataset.roi || '[150, 100, 450, 350]');
+  const hasGolden = canvas.dataset.hasGolden === 'true';
+
+  let isDrawing = false;
+  let startX = 0;
+  let startY = 0;
+
+  if (hasGolden) {
+    loadImageToCanvas('/static/golden_sample.jpg?t=' + Date.now(), true);
+  }
+
+  function loadImageToCanvas(url, drawRoiBox = false) {
+    currentImg.onload = () => {
+      canvas.width = currentImg.width;
+      canvas.height = currentImg.height;
+      redraw(drawRoiBox);
+    };
+    currentImg.src = url;
+  }
+
+  function redraw(drawRoiBox = true) {
+    if (currentImg.src) {
+      ctx.drawImage(currentImg, 0, 0, canvas.width, canvas.height);
+    }
+    if (drawRoiBox) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(roi[0], roi[1], roi[2] - roi[0], roi[3] - roi[1]);
+    }
+  }
+
+  canvas.addEventListener('mousedown', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    startX = Math.round((e.clientX - rect.left) * scaleX);
+    startY = Math.round((e.clientY - rect.top) * scaleY);
+    isDrawing = true;
+  });
+
+  canvas.addEventListener('mousemove', (e) => {
+    if (!isDrawing) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const currX = Math.round((e.clientX - rect.left) * scaleX);
+    const currY = Math.round((e.clientY - rect.top) * scaleY);
+    roi = [startX, startY, currX, currY];
+    redraw(true);
+  });
+
+  canvas.addEventListener('mouseup', () => {
+    isDrawing = false;
+  });
+
+  async function captureGolden() {
+    const res = await fetch('/api/set-golden', { method: 'POST' });
+    const data = await res.json();
+    if (data.success) {
+      loadImageToCanvas(data.image_url, true);
+      alert('Berhasil! Foto ini disimpan sebagai standar barang OK.');
+    } else {
+      alert('Error: ' + data.message);
+    }
+  }
+
+  async function saveRoiConfig() {
+    const threshold = parseFloat(document.getElementById('thresholdInput').value) / 100;
+    const res = await fetch('/api/save-roi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ x1: roi[0], y1: roi[1], x2: roi[2], y2: roi[3], threshold })
+    });
+    const data = await res.json();
+    if (data.success) {
+      alert('Area kotak inspeksi (ROI) berhasil disimpan!');
+    }
+  }
+
+  async function runInspection() {
+    const banner = document.getElementById('statusBanner');
+    banner.textContent = 'MEMPROSES...';
+    banner.className = 'status-banner';
+
+    const res = await fetch('/api/inspect', { method: 'POST' });
+    const data = await res.json();
+    if (!data.success) {
+      banner.textContent = 'ERROR';
+      alert(data.message);
+      return;
+    }
+
+    const r = data.result;
+    banner.textContent = r.status;
+    banner.className = 'status-banner status-' + r.status;
+    document.getElementById('score-text').textContent = `Kemiripan: ${r.score}%`;
+
+    loadImageToCanvas(r.image_url, false);
+
+    document.getElementById('kpiTotal').textContent = data.stats.total;
+    document.getElementById('kpiOk').textContent = data.stats.ok;
+    document.getElementById('kpiNg').textContent = data.stats.ng;
+
+    const list = document.getElementById('historyList');
+    list.innerHTML = data.stats.history.map(item => `
+      <div class="hist-item">
+        <span>${item.time}</span>
+        <span class="${item.status === 'OK' ? 'badge-ok' : 'badge-ng'}">${item.status} (${item.score}%)</span>
+      </div>
+    `).join('');
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && document.activeElement.tagName !== 'INPUT') {
+      e.preventDefault();
+      runInspection();
+    }
+  });
+</script>
+</body>
+</html>

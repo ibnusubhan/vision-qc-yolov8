@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Login — Vision QC</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #0f172a; color: #f8fafc; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 16px; box-sizing: border-box; }
+    .box { background: #1e293b; padding: 28px; border-radius: 12px; width: 100%; max-width: 340px; border: 1px solid #334155; box-sizing: border-box; }
+    h2 { margin-top: 0; text-align: center; }
+    input { width: 100%; box-sizing: border-box; padding: 12px; margin-bottom: 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; font-size: 14px; }
+    button { width: 100%; padding: 12px; background: #2563eb; color: #fff; border: none; border-radius: 8px; font-weight: bold; font-size: 15px; cursor: pointer; }
+    .err { background: #7f1d1d; color: #fecaca; padding: 10px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; text-align: center; }
+    .hint { font-size: 12px; color: #94a3b8; margin-top: 12px; text-align: center; }
+    @media (max-width: 480px) {
+      .box { padding: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>Vision QC System</h2>
+    {% if error %}<div class="err">{{ error }}</div>{% endif %}
+    <form method="POST">
+      <input type="text" name="username" placeholder="Username" required>
+      <input type="password" name="password" placeholder="Password" required>
+      <button type="submit">Masuk</button>
+    </form>
+    <div class="hint">Default: admin / admin123 &bull; operator1 / operator123</div>
+  </div>
+</body>
+</html>

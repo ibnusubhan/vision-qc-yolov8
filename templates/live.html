@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>Auto-Scan Defect Detection</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 20px; }
+    .container { max-width: 1240px; margin: auto; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid #334155; padding-bottom: 10px; }
+    .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 20px; }
+    .card { background: #1e293b; border-radius: 10px; padding: 16px; border: 1px solid #334155; margin-bottom: 16px; }
+    .stream-box { position: relative; width: 100%; border-radius: 8px; overflow: hidden; background: #000; }
+    img { width: 100%; height: auto; display: block; }
+    .ctrl-item { background: #0f172a; padding: 12px; border-radius: 8px; margin-top: 12px; font-size: 14px; }
+    input[type="range"] { width: 100%; margin-top: 6px; }
+    button { width: 100%; padding: 12px; font-size: 15px; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; margin-bottom: 10px; }
+    .btn-add-master { background: #2563eb; color: white; }
+    .btn-add-master:hover { background: #1d4ed8; }
+    .btn-del { width: auto; padding: 4px 10px; font-size: 12px; background: #dc2626; color: white; margin: 0; }
+    .status-banner { text-align: center; font-size: 36px; font-weight: 800; padding: 16px; border-radius: 10px; margin-bottom: 14px; background: #334155; }
+    .status-OK { background: #16a34a; color: #ffffff; }
+    .status-NG { background: #dc2626; color: #ffffff; }
+    .status-SCANNING { background: #d97706; color: #ffffff; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; text-align: center; }
+    .kpi { background: #0f172a; padding: 10px; border-radius: 8px; }
+    .kpi span { display: block; font-size: 11px; color: #94a3b8; }
+    .kpi strong { font-size: 24px; }
+    .history-list { max-height: 220px; overflow-y: auto; font-size: 13px; }
+    .hist-item { display: flex; justify-content: space-between; padding: 8px; border-bottom: 1px solid #334155; }
+    .badge-ok { color: #4ade80; font-weight: bold; }
+    .badge-ng { color: #f87171; font-weight: bold; }
+    .master-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 10px; }
+    .master-item { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 8px; text-align: center; }
+    .master-item img { border-radius: 6px; margin-bottom: 6px; height: 90px; object-fit: cover; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h2 style="margin:0;">Auto-Scan Defect Detection</h2>
+    <div style="font-size:13px; color:#38bdf8;">Bandingkan otomatis terhadap semua foto Master OK</div>
+  </div>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <div class="stream-box">
+          <img src="/video_feed" alt="Live Camera Stream">
+        </div>
+        <div class="ctrl-item">
+          <label>Batas Minimal Akurasi Lulus OK: <strong id="accVal">{{ config.min_accuracy|int }}%</strong></label>
+          <input type="range" id="accSlider" min="50" max="98" value="{{ config.min_accuracy|int }}" onchange="saveAccuracy(this.value)">
+          <small style="color:#94a3b8;">Jika skor kemiripan &ge; batas ini &rarr; OK, di bawahnya &rarr; NG</small>
+        </div>
+      </div>
+
+      <!-- Panel Manajemen Foto Master OK -->
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <h3 style="margin:0;">Galeri Master OK Actual</h3>
+          <button class="btn-add-master" style="width:auto; padding:8px 16px; margin:0;" onclick="addMaster()">+ Tambah Foto Master OK</button>
+        </div>
+        <div class="master-grid" id="masterGrid"></div>
+      </div>
+    </div>
+
+    <div class="card" style="align-self:start;">
+      <div id="statusBanner" class="status-banner">READY</div>
+
+      <div class="kpi-grid">
+        <div class="kpi"><span>TOTAL</span><strong id="kpiTotal">{{ stats.total }}</strong></div>
+        <div class="kpi"><span>OK</span><strong id="kpiOk" style="color:#4ade80;">{{ stats.ok }}</strong></div>
+        <div class="kpi"><span>NG</span><strong id="kpiNg" style="color:#f87171;">{{ stats.ng }}</strong></div>
+      </div>
+
+      <h4 style="margin: 12px 0 8px;">Riwayat Otomatis</h4>
+      <div class="history-list" id="historyList"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  async function loadMasters() {
+    const res = await fetch('/api/masters');
+    const data = await res.json();
+    const grid = document.getElementById('masterGrid');
+    if (!data.masters.length) {
+      grid.innerHTML = '<div style="color:#94a3b8; font-size:13px;">Belum ada foto Master OK. Taruh barang bagus lalu klik "+ Tambah Foto Master OK".</div>';
+      return;
+    }
+    grid.innerHTML = data.masters.map(m => `
+      <div class="master-item">
+        <img src="${m.url}?t=${Date.now()}" alt="Master OK">
+        <div style="font-size:11px; color:#94a3b8; margin-bottom:6px; word-break:break-all;">${m.filename}</div>
+        <button class="btn-del" onclick="deleteMaster('${m.filename}')">Hapus</button>
+      </div>
+    `).join('');
+  }
+
+  async function addMaster() {
+    const res = await fetch('/api/masters/add', { method: 'POST' });
+    const data = await res.json();
+    if (data.success) {
+      loadMasters();
+    } else {
+      alert('Error: ' + data.message);
+    }
+  }
+
+  async function deleteMaster(filename) {
+    if (!confirm('Hapus foto master ini?')) return;
+    await fetch('/api/masters/delete/' + encodeURIComponent(filename), { method: 'DELETE' });
+    loadMasters();
+  }
+
+  async function saveAccuracy(val) {
+    document.getElementById('accVal').textContent = val + '%';
+    await fetch('/api/save-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ min_accuracy: parseFloat(val) })
+    });
+  }
+
+  setInterval(async () => {
+    try {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+      const banner = document.getElementById('statusBanner');
+
+      if (data.status === 'OK') {
+        banner.textContent = 'OK (' + data.score + '%)';
+        banner.className = 'status-banner status-OK';
+      } else if (data.status === 'NG') {
+        banner.textContent = 'NG (' + data.score + '%)';
+        banner.className = 'status-banner status-NG';
+      } else if (data.status === 'SCANNING') {
+        banner.textContent = 'SCANNING...';
+        banner.className = 'status-banner status-SCANNING';
+      }
+
+      document.getElementById('kpiTotal').textContent = data.stats.total;
+      document.getElementById('kpiOk').textContent = data.stats.ok;
+      document.getElementById('kpiNg').textContent = data.stats.ng;
+
+      const list = document.getElementById('historyList');
+      list.innerHTML = data.stats.history.map(item => `
+        <div class="hist-item">
+          <span>${item.time}</span>
+          <span class="${item.status === 'OK' ? 'badge-ok' : 'badge-ng'}">
+            ${item.status} (${item.score}%)
+          </span>
+        </div>
+      `).join('');
+    } catch (e) {}
+  }, 500);
+
+  loadMasters();
+</script>
+</body>
+</html>
